@@ -173,6 +173,33 @@ User::decodeHashId($user->hash_id);
 
 `getHashId()` always returns the hashed representation when the model has a source value. `getHashIdInput()` follows `hashid.enabled` and is the safer choice for identifiers you send to a client and expect back in a request.
 
+### Get the Public ID of a `BelongsTo` Relation
+
+When an article already has its author's foreign key, use the author's Hashids settings to format that key without querying for the author:
+
+```php
+$authorId = $article->getRelatedHashIdInput('author');
+```
+
+For convenient attribute access, add an Eloquent accessor to `Article`:
+
+```php
+public function getAuthorHashIdInputAttribute(): int|string|null
+{
+    return $this->getRelatedHashIdInput('author');
+}
+```
+
+You can then read `$article->author_hash_id_input`. The accessor uses the current foreign key even when `author` is already loaded. A null key returns `null`. An integer key returns a hash ID string when `hashid.enabled` is `true` and the integer when it is `false`.
+
+Both models use `HasHashId`. The foreign key may have a custom name, and the related column must match the author's Hashids source column. Add an Eloquent integer cast such as `'writer_id' => 'integer'` if your driver returns the foreign key as a string. Invalid relation definitions raise `InvalidArgumentException`. The application handles existence and authorization checks.
+
+Declare a `BelongsTo` return type on the relation method so the package can verify the method before calling it. A generic Eloquent `Relation` declaration also works when the method returns a non-polymorphic `BelongsTo`.
+
+To customize the public format for both model and related IDs, override `protected static function formatHashIdInputValue(int $key): int|string|null` on the target model. Existing `getHashIdInput()` overrides receive an in-memory target model with the referenced ID set as both the current and original value. Custom formatting for a related ID should depend only on that value and the model's settings.
+
+The package shares relation definitions and encoder settings for one Laravel request or queue job. Relations registered with `resolveRelationUsing()` are resolved on each call. If a relation method selects its keys or target from the source model's attributes, override `shouldCacheRelatedHashIdRelation(string $relation): bool` to return `false` for that relation. If a model's Hashids column or salt can change during the same request or job, override its static `shouldCacheHashIdSettings(): bool` to return `false`.
+
 ### Find Models By Hash ID
 
 ```php
@@ -495,6 +522,10 @@ HashIdRegistry::make('App\\Old\\Models\\User', User::class);
 ```
 
 This is especially useful when you moved models between namespaces or repositories but still need old hash IDs to keep working.
+
+The first encoder resolved for a registry key wins. Register the legacy salt before encoding the first ID for that model when the mapping should select the encoder.
+
+Looking up a model that uses `HasHashId` with `HashIdRegistry::make(User::class)` uses the model's own Hashids settings, even before its first ID is encoded. The automatic encoder stays scoped to the request or job. Passing a salt and a model key explicitly retains the mapping across scopes.
 
 ## Artisan Commands
 
