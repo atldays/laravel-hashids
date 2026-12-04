@@ -26,6 +26,12 @@ class HashIdServiceProvider extends PackageServiceProvider
     public function registeringPackage(): void
     {
         $this->app->singleton(HashIdVault::class);
+        $this->app->scoped(HashIdModelCache::class);
+
+        $this->app->booted(static function (Application $app): void {
+            // Share explicit registrations across Octane's request container clones.
+            $app->make(HashIdVault::class);
+        });
 
         $this->app->bind(HashId::class, function (Application $app, array $parameters) {
             /** @var ConfigContract $config */

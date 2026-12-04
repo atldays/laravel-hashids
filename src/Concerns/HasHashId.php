@@ -6,9 +6,12 @@ use Atldays\HashIds\Attributes\Support\ColumnResolver;
 use Atldays\HashIds\Attributes\Support\SaltResolver;
 use Atldays\HashIds\Exceptions\InvalidHashIdException;
 use Atldays\HashIds\HashId;
+use Atldays\HashIds\HashIdModelCache;
 use Atldays\HashIds\HashIdRegistry;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
+use InvalidArgumentException;
 
 /**
  * @mixin Model
@@ -18,6 +21,8 @@ use Illuminate\Support\Facades\Config;
 trait HasHashId
 {
     use HasHashIdQueries;
+
+    private ?string $hashIdInputColumn = null;
 
     /**
      * Get the salt used to build hash IDs for the current model.
@@ -62,7 +67,15 @@ trait HasHashId
      */
     protected static function hashIdInstance(): HashId
     {
-        return HashIdRegistry::make(static::getHashIdSalt(), static::class);
+        return HashIdRegistry::forModel(static::class);
+    }
+
+    /**
+     * Allow model settings to be shared for the duration of a request or job.
+     */
+    protected static function shouldCacheHashIdSettings(): bool
+    {
+        return true;
     }
 
     /**
@@ -98,10 +111,47 @@ trait HasHashId
     {
         $key = $this->getHashIdValue();
 
-        if (!is_int($key)) {
-            return null;
-        }
+        return $key === null ? null : static::formatHashIdInputValue($key);
+    }
 
+    /**
+     * Run a legacy input getter on a temporary model with a known ID column.
+     */
+    private function getHashIdInputWithColumn(string $column, int $key): int|string|null
+    {
+        $this->hashIdInputColumn = $column;
+        $this->setRawAttributes([$column => $key], true);
+
+        return $this->getHashIdInput();
+    }
+
+    /**
+     * Get the related model's external ID from this model's current foreign key.
+     *
+     * @throws InvalidArgumentException
+     */
+    public function getRelatedHashIdInput(string $relation): int|string|null
+    {
+        $cache = App::make(HashIdModelCache::class);
+        $definition = $cache->relation($this, $relation, $this->shouldCacheRelatedHashIdRelation($relation));
+        $key = $this->getAttributeValue($definition['foreignKey']);
+
+        return is_int($key) ? $cache->formatRelatedInput($definition, $key) : null;
+    }
+
+    /**
+     * Allow a relation definition to be shared by instances of the same model.
+     */
+    protected function shouldCacheRelatedHashIdRelation(string $relation): bool
+    {
+        return true;
+    }
+
+    /**
+     * Format a known numeric ID for external use, including when read from a foreign key.
+     */
+    protected static function formatHashIdInputValue(int $key): int|string|null
+    {
         if (!Config::get('hashid.enabled', true)) {
             return $key;
         }
@@ -130,7 +180,7 @@ trait HasHashId
      */
     protected function getHashIdValue(): ?int
     {
-        $key = $this->getAttribute(static::getHashIdColumn());
+        $key = $this->getAttribute($this->hashIdInputColumn ?? static::getHashIdColumn());
 
         return is_int($key) ? $key : null;
     }
